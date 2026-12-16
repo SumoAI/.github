@@ -1,88 +1,109 @@
 # Sumo
 
-**Every tech a heavyweight.** Sumo puts a shop's best technician in every truck. A field tech
-in HVAC or electrical asks a question by text, voice or camera and gets an answer grounded
-only in the shop's own approved manuals and past fixes, with the exact page cited. When the AI
-can't help, one tap starts a live video call with the shop's expert, and the fix from that call
-becomes a reviewed company case that the next tech's answer can cite.
+**What your best tech knows, on every job.** Sumo is for trades shops with a crew in the field.
+It keeps what the shop already knows (manuals, procedures, and the fixes its senior techs give
+over the phone) and gives it back to every technician on site, as answers that cite their source.
+A copilot then helps through the visit: the morning plan, the diagnosis, the part and the report.
 
-[sumocrew.com](https://sumocrew.com) · iPhone app on TestFlight · source repositories are private
+[sumocrew.com](https://sumocrew.com) · pilot stage · source repositories are private
 
 <p align="center">
-  <img src="assets/phone-answer.png" alt="iPhone app: a grounded answer with the manual page cited" height="420">
+  <img src="assets/phone-answer.png" alt="iPhone app: a technician asks why a fuse keeps blowing and gets an answer citing a past company case and the manual page" height="420">
   &nbsp;
-  <img src="assets/dash-timeline.png" alt="Office dashboard: a job's timeline with questions, answers and the expert call" height="420">
+  <img src="assets/dash-schedule.png" alt="Office dashboard: the day's schedule by technician, with a request to move a visit waiting for approval" height="420">
 </p>
-<p align="center"><sub>Screenshots use a fictional demo shop.</sub></p>
+<p align="center"><sub>Real screens from a fictional demo shop.</sub></p>
 
 ## What it does
 
-- **Grounded answers, not guesses.** Every answer comes from the shop's approved knowledge,
-  cites the page, and says plainly when there is no record, when sources conflict, or when a
-  safety caution applies.
-- **Hands-free voice and camera.** Techs talk to Sumo with gloves on (Gemini Live) and point
-  the rear camera at the unit; photos go with the question.
-- **One-tap expert calls.** A live LiveKit video call to an available expert, with a frozen
-  hand-off summary, recording only with both people's consent, and a confirmed outcome.
-- **Calls become company knowledge.** After a call, Sumo drafts a structured case (symptoms,
-  root cause, fix, verification) from the transcript. An expert reviews it, and only then can
-  answers cite it.
-- **An office that stays in control.** Experts upload manuals (bulk PDF ingest with OCR),
-  review what was extracted, and approve exactly what goes live. Admins invite the crew and
-  see pilot health as shop totals, never per person.
+- **Answers from the shop's own records.** A tech asks by text, voice or photo. The answer uses
+  only approved knowledge, cites the page or the past case, and says so when there is no record.
+- **Calls become company knowledge.** When the records run out, the tech video-calls the shop's
+  own expert. With both people's consent the call is recorded, Sumo drafts a written case from it,
+  and an expert reviews it before any answer can cite it.
+- **A copilot for the whole visit.** One chat plans the day, works through a fault step by step,
+  finds the right part and where to get it, and drafts the job report for the customer to sign.
+- **An office that stays in control.** The dashboard is where knowledge and cases are approved,
+  visits are scheduled, and technicians' requests to move a visit are accepted or refused.
+- **Works in the basement.** The day's jobs and saved chats stay readable with no signal.
+
+The copilot is built and runs on a demo shop. It is not in the TestFlight build yet.
+
+## How the copilot works
+
+The technician sees one chat. Behind it, a small router model reads each message and picks one
+skill; each skill is a bounded workflow that can be tested on its own.
+
+```mermaid
+flowchart LR
+    M["Technician's message"] --> R["Router<br/>one small model call"]
+    R --> S1["lookup<br/>cited answer"]
+    R --> S2["diagnose<br/>step-by-step fault finding"]
+    R --> S3["parts<br/>right part, nearest source"]
+    R --> S4["plan_day<br/>the day and its problems"]
+    R --> S5["closeout<br/>report and signature"]
+    S1 & S2 & S3 & S4 & S5 --> C["Checks in code<br/>citations, values, safety, permissions"]
+    C -- pass --> A["Answer and cards"]
+    C -- fail --> E["Plain fallback, or a person"]
+```
+
+The rule throughout is **the model decides, code vetoes**. The model chooses the skill, the next
+step and the wording. Code owns facts, permissions and safety:
+
+- A test involving line voltage, gas or refrigerant is shown only if cited company text backs it.
+  Otherwise the technician is pointed to an expert.
+- Numbers, fault codes and part numbers must appear in the cited source or in the technician's own
+  words.
+- Which part fits comes only from a reviewed catalog, and a purchase over a set amount needs an
+  admin.
+- The copilot never moves a visit. It can offer to; the technician says yes, and the office
+  approves.
+- If the router errors, times out or names a skill that is off, the turn falls back to a plain
+  cited answer, so routing can't break a reply.
+
+**Why this shape:** a single free-roaming agent is more flexible, but its cost and behaviour are
+hard to predict and test. Bounded skills give up some open-ended exploration and, for now, run one
+per message.
 
 ## Architecture
 
-```
-  Technician iPhone app (SwiftUI)          Office dashboard (Next.js)
-        │  text / photo / voice                 │  knowledge, review, call queue, cases
-        │                                        │
-        ├──────── HTTPS + SSE ──────────┬────────┘
-        │                               ▼
-        │                SumoApi  (FastAPI, Python 3.12, Fly.io)
-        │                 ├─ multi-tenant auth: Supabase JWT + per-request org
-        │                 ├─ hybrid retrieval: pgvector + Postgres full-text, RRF fusion
-        │                 ├─ grounded answers + citation validation (Gemini 2.5 Flash)
-        │                 ├─ ingest worker: PDF parse, OCR, chunk, embed (Postgres job queue)
-        │                 ├─ expert requests, call state, consent, case drafts (Gemini 2.5 Pro)
-        │                 └─ mints every Gemini Live and LiveKit token
-        │                               │
-        │                   Supabase: Postgres + pgvector, Auth, private Storage
-        │
-        ├──── Gemini Live WebSocket (voice, single-use token from SumoApi)
-        └──── LiveKit room ◄────────────► expert in the dashboard
+```mermaid
+flowchart LR
+    IOS["SumoField-ios<br/>technician iPhone app"] --> API["SumoApi<br/>FastAPI on Fly.io"]
+    DASH["SumoDashboard<br/>office web app"] --> API
+    API --> DB[("Postgres + pgvector")]
+    API --> GEM["Gemini"]
+    W["Worker<br/>ingest, transcripts, case drafts"] --> DB
+    W --> GEM
+    IOS <-->|"voice, token from SumoApi"| LIVE["Gemini Live"]
+    IOS <-->|"video call"| LK["LiveKit"]
+    DASH <-->|"video call"| LK
 ```
 
 The clients hold no model or LiveKit secrets. SumoApi owns retrieval, generation and every
 authorization decision, and scopes every query to one company.
 
-## Repositories
-
 | Repo | What it is | Stack |
 |---|---|---|
-| **SumoApi** | Backend and AI pipeline: knowledge vault, retrieval, answers, voice tools, expert escalation, case drafting, pilot onboarding | Python 3.12, FastAPI, SQLAlchemy 2 async, Alembic, Postgres + pgvector, Gemini, LiveKit, Fly.io |
-| **SumoField-ios** | Technician iPhone app: text, voice and camera questions, citations to the manual page, expert video calls, company cases | Swift 6 (strict concurrency), SwiftUI, LiveKit, Supabase Auth, XcodeGen |
-| **SumoDashboard** | Expert and admin web app: uploads, review and approval, live call queue, call room, case editor, people, pilot health | Next.js 16, React 19, TypeScript, Tailwind 4, shadcn/ui, LiveKit, react-pdf, Vercel |
-| **SumoWebsite** | Product site at sumocrew.com | Next.js 16, Tailwind 4, Vercel |
+| **SumoApi** | Knowledge, retrieval, the copilot, expert calls, scheduling, parts, reports | Python 3.12, FastAPI, SQLAlchemy 2 async, Postgres + pgvector, Gemini, LiveKit, Fly.io |
+| **SumoField-ios** | The technician's app: chat, voice, camera, expert calls, the day's jobs, offline reading | Swift 6 (strict concurrency), SwiftUI, LiveKit, Supabase Auth |
+| **SumoDashboard** | The office's app: approvals, schedule, parts, call room, people | Next.js 16, React 19, TypeScript, Tailwind 4, shadcn/ui, LiveKit |
+| **SumoWebsite** | [sumocrew.com](https://sumocrew.com) | Next.js 16, Tailwind 4, Vercel |
 
 ## Engineering highlights
 
-- **Retrieval built for trade manuals.** Vector search (768-dim `gemini-embedding-001`, HNSW)
-  fused with Postgres full-text search by reciprocal rank fusion. A second, unstemmed `simple`
-  text index keeps model numbers and fault codes exact. Only approved, indexed, current
-  versions are eligible, in one SQL eligibility filter shared by both search legs.
-- **Measured, not vibes.** An answer-quality bench runs on a real-manual gold set of 247
-  questions. Latest full run: the right page in the top 5 for 90.6% of questions (97.0% in the
-  top 10), 78.5% of answers passing all checks, 99.5% of citations supported by the cited
-  text, and 93.2% of safety cautions surfaced, at about $0.004 and 2.7 s (p50) per typed
-  question. The honest gap: Sumo admits "no record" on only 51% of the questions it should
-  (74% precision), the next thing to improve. A cheaper offline tier gates every pull request.
-- **Voice that survives the field.** The app records Gemini Live resumption handles and
-  reconnects through fresh server-minted tokens. It hands the audio session cleanly from Sumo
-  to a LiveKit expert call and back, with one rear-camera pipeline feeding Gemini, photos and
-  the call.
-- **Safe by construction.** Approvals are bound to an exact content hash, edits use optimistic
-  concurrency (`If-Match`), expert-request creation is idempotent, accepts are atomic, and all
-  model or user text renders through safe Markdown with no clickable links.
-- **Multi-tenant from the first migration.** Every tenant table carries `org_id`, and tests
-  check isolation between companies.
+- **Retrieval built for trade manuals.** Vector search fused with Postgres full-text search, plus
+  a second, unstemmed index that keeps model numbers and fault codes exact, then a model reranks
+  the results.
+- **Measured, with the gaps stated.** On 247 questions over 12 real manuals (1 December 2026),
+  reranking put the right page first for 85.1% of questions, up from 52.0%, and in the top five
+  for 96.5%, up from 90.6%. Answers passing every check went from 200 to 211 of 247, a gain that
+  was not statistically significant on the held-out questions. It costs about a second: 2.7 s
+  for a typical typed answer, up from 1.7 s. Search has changed since and has not been re-scored.
+- **The copilot has its own test.** A simulated technician plays multi-turn faults against the
+  real code, scored on the final diagnosis, missed escalations, unsupported values and unsafe
+  steps.
+- **Approvals bind to exact content.** An approval carries a hash of the text on screen, so nobody
+  approves wording that changed underneath them.
+- **Multi-tenant from the first migration.** Every query is scoped to one company, and tests check
+  the isolation between them.
