@@ -23,11 +23,14 @@ A copilot then helps through the visit: the morning plan, the diagnosis, the par
   and an expert reviews it before any answer can cite it.
 - **A copilot for the whole visit.** One chat plans the day, works through a fault step by step,
   finds the right part and where to get it, and drafts the job report for the customer to sign.
+- **Cards, not walls of text.** A check to make, a part with its stock, the day's plan or the
+  report so far arrives as a native card in the chat, with its sources and the next tap.
 - **An office that stays in control.** The dashboard is where knowledge and cases are approved,
   visits are scheduled, and technicians' requests to move a visit are accepted or refused.
 - **Works in the basement.** The day's jobs and saved chats stay readable with no signal.
 
-The copilot is built and runs on a demo shop. It is not in the TestFlight build yet.
+The copilot is switched on for a demo shop with made-up data. The chat and its cards are in the
+current TestFlight build.
 
 ## How the copilot works
 
@@ -42,7 +45,8 @@ flowchart LR
     R --> S3["parts<br/>right part, nearest source"]
     R --> S4["plan_day<br/>the day and its problems"]
     R --> S5["closeout<br/>report and signature"]
-    S1 & S2 & S3 & S4 & S5 --> C["Checks in code<br/>citations, values, safety, permissions"]
+    R --> S6["talk<br/>small talk, call an expert"]
+    S1 & S2 & S3 & S4 & S5 & S6 --> C["Checks in code<br/>citations, values, safety, permissions"]
     C -- pass --> A["Answer and cards"]
     C -- fail --> E["Plain fallback, or a person"]
 ```
@@ -60,6 +64,12 @@ step and the wording. Code owns facts, permissions and safety:
   approves.
 - If the router errors, times out or names a skill that is off, the turn falls back to a plain
   cited answer, so routing can't break a reply.
+
+**Cards are built by code.** Next to the text, a reply can carry a description of a card (an A2UI
+surface) that the iPhone app draws from its own set of components. Code builds the card from the
+facts the skill already checked, then checks it again: known components only, allowed taps only,
+and every part number, price and source equal to the record. A card that fails is dropped and the
+plain answer stays. On the phone, a card with anything the app does not know is replaced by the app's standard card.
 
 **Why this shape:** a single free-roaming agent is more flexible, but its cost and behaviour are
 hard to predict and test. Bounded skills give up some open-ended exploration and, for now, run one
@@ -103,6 +113,11 @@ authorization decision, and scopes every query to one company.
 - **The copilot has its own test.** A simulated technician plays multi-turn faults against the
   real code, scored on the final diagnosis, missed escalations, unsupported values and unsafe
   steps.
+- **The chat is tested the way people type.** 135 scripted conversations with typos, vague
+  questions, wrong model numbers and mid-job changes of subject are graded on correctness and
+  tone, and a subset is replayed in the iPhone simulator for screenshots. On 20 December
+  2026, 88 of 135 passed with no failed request. Troubleshooting is the slow part, at about 25
+  seconds a reply; the other skills take about 10.
 - **Approvals bind to exact content.** An approval carries a hash of the text on screen, so nobody
   approves wording that changed underneath them.
 - **Multi-tenant from the first migration.** Every query is scoped to one company, and tests check
